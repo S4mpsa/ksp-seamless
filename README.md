@@ -45,6 +45,7 @@ to want:
   are landed, flying or inside an atmosphere still use a scene reload.
 - `dynamicTiming = True` times past loads and uses that to shorten the title card, or to leave it
   out when the load is quick.
+- `muteAudio = True` keeps a transition silent from its start until the new scene is handed over.
 - `departMaxSeconds`, `flightMaxRate` and `flightMaxAccel` control the camera moves' length and
   speed.
 - `skipKey` (Space; Escape and a left click work too) ends a shot or transition early.

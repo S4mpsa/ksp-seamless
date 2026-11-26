@@ -337,6 +337,7 @@ namespace Seamless
             GameEvents.OnRevertToLaunchFlightState.Remove(OnRevertToLaunch);
             UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnUnitySceneLoaded;
             Application.logMessageReceived -= OnLog;
+            if (audioHeld) AudioListener.volume = GameSettings.MASTER_VOLUME;
         }
 
         /// <summary>Any scene change: KSP's loading screen is drawn normally again (under our card
@@ -2617,8 +2618,33 @@ namespace Seamless
             try { if (sceneOrbits != null) sceneOrbits.Keep(); } catch { }
         }
 
+        private const float AudioFadeOutSeconds = 0.3f, AudioFadeInSeconds = 1f;
+        private float audioGain = 1f;   // 1 = the game's own volume, 0 = silent
+        private bool audioHeld;
+
+        /// <summary>
+        /// Setting muteAudio: no sound for the length of a transition. The old scene's sounds, the
+        /// music and whatever the new scene starts while it loads all go through the one listener,
+        /// whose volume is the game's master volume: it fades to zero when a transition starts and
+        /// back when it is done. Set in LateUpdate, after the game's own volume control
+        /// (VolumeNormalizer eases the listener back towards the master volume every Update).
+        /// </summary>
+        private void HoldAudio()
+        {
+            bool mute = phase != Phase.Idle && S != null && S.muteAudio;
+            if (!mute && !audioHeld) return;
+            audioHeld = true;
+            // a long frame (the load itself) does not jump the fade
+            float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+            audioGain = Mathf.MoveTowards(audioGain, mute ? 0f : 1f, dt / (mute ? AudioFadeOutSeconds : AudioFadeInSeconds));
+            float volume = GameSettings.MASTER_VOLUME * audioGain;
+            if (AudioListener.volume != volume) AudioListener.volume = volume;
+            if (!mute && audioGain >= 1f) audioHeld = false;
+        }
+
         private void LateUpdate()
         {
+            HoldAudio();
             if (phase == Phase.ArriveKsc) { try { KscApply(false); } catch { } return; }
             if (phase != Phase.Depart && phase != Phase.Capture && phase != Phase.Arrive) return;
             try { ApplyCurrent(false); } catch { }
