@@ -143,6 +143,34 @@ namespace Seamless
                 else Log.Warn("in-place vessel switch unavailable: FlightGlobals.setActiveVessel not found");
             }
             catch (Exception e) { Log.Warn("in-place vessel switch not installed: " + e.Message); }
+
+            // The Space Center camera's pivot (a SurfaceObject) remembers every transform under it,
+            // the flight camera's children included, and puts each back in place when the scene is
+            // left. A departure to another planet has the atmosphere and cloud mods drop the home
+            // planet's effects on the way, some of them children of that camera: the game then threw
+            // on the first destroyed one, and the rest of SpaceCenterCamera2's scene-switch handler
+            // (handing the flight camera back, destroying itself) never ran.
+            try
+            {
+                harmony.Patch(AccessTools.Method(typeof(SurfaceObject), nameof(SurfaceObject.ReturnToParent)),
+                              prefix: new HarmonyMethod(typeof(HarmonyHook), nameof(ReturnToParentPrefix)));
+            }
+            catch (Exception e) { Log.Warn("Space Center pivot guard not installed: " + e.Message); }
+        }
+
+        /// <summary>Destroyed children are swapped for the pivot's own transform, which the game's
+        /// loop skips.</summary>
+        private static void ReturnToParentPrefix(Transform[] ___children, Transform ___trf)
+        {
+            try
+            {
+                if (___children == null || ___trf == null) return;
+                int gone = 0;
+                for (int i = 0; i < ___children.Length; i++)
+                    if (___children[i] == null) { ___children[i] = ___trf; gone++; }
+                if (gone > 0) Log.Info("Space Center camera pivot: " + gone + " of " + ___children.Length + " remembered transforms were destroyed, left out");
+            }
+            catch { }
         }
 
         internal static bool InSceneSwitchReady;
