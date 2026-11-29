@@ -9,6 +9,9 @@ namespace Seamless
     /// <summary>The only class touching Harmony, so the mod still loads (arrivals only) without it.</summary>
     internal static class HarmonyHook
     {
+        private static void QuickLoadPrefix(string filename) { Transitions.NoteGameLoad(filename); }
+        private static void KscLoadPrefix(string saveName) { Transitions.NoteGameLoad(saveName); }
+
         /// <summary>The game's scene loads are hooked, so a preloaded scene can be finished.</summary>
         internal static bool PreloadReady;
 
@@ -50,6 +53,21 @@ namespace Seamless
                               prefix: new HarmonyMethod(typeof(HarmonyHook), nameof(EventFirePrefix)));
             }
             catch (Exception e) { Log.Warn("HUD event hold not installed: " + e.Message); }
+
+            // Loading a save from inside a game: quickload (F9) and the flight pause menu's Load go
+            // through QuickSaveLoad.quickLoad, the Space Center / Tracking Station / editor menus'
+            // Load Game through KSCPauseMenu.onPipelineFinished. Noted, so the scene load that
+            // follows reads as a save load (a "Fly" or a vessel switch also re-reads the save file).
+            try
+            {
+                Type qsl = AccessTools.TypeByName("QuickSaveLoad"), ksm = AccessTools.TypeByName("KSCPauseMenu");
+                var ql = qsl != null ? AccessTools.Method(qsl, "quickLoad") : null;
+                if (ql != null) harmony.Patch(ql, prefix: new HarmonyMethod(typeof(HarmonyHook), nameof(QuickLoadPrefix)));
+                var kl = ksm != null ? AccessTools.Method(ksm, "onPipelineFinished") : null;
+                if (kl != null) harmony.Patch(kl, prefix: new HarmonyMethod(typeof(HarmonyHook), nameof(KscLoadPrefix)));
+                if (ql == null || kl == null) Log.Warn("save-load hooks: " + (ql == null ? "QuickSaveLoad.quickLoad" : "") + (ql == null && kl == null ? ", " : "") + (kl == null ? "KSCPauseMenu.onPipelineFinished" : "") + " not found");
+            }
+            catch (Exception e) { Log.Warn("save-load hooks not installed: " + e.Message); }
 
             // KSPTextureLoader refuses blocking loads while a scene switch is pending (it would wait on
             // Unity's async queue). The queue is stalled the whole time a preloaded scene is held, so

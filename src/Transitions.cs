@@ -417,6 +417,14 @@ namespace Seamless
             if (phase == Phase.Depart || phase == Phase.Capture || phase == Phase.PendingLoad)
                 return true;   // a second request while we are leaving: already on its way
             if (phase != Phase.Idle) return false;
+            // a save (or the quicksave) loaded from inside a game: it starts at the Space Center or
+            // in flight, from whatever scene the player was in
+            if (Time.frameCount - gameLoadFrame < 600 && HighLogic.LoadedScene != GameScenes.MAINMENU
+                && (scene == GameScenes.SPACECENTER || scene == GameScenes.FLIGHT))
+            {
+                gameLoadFrame = -100000;
+                if (TryStartGameLoad(scene)) return true;
+            }
             if (scene == GameScenes.FLIGHT && (HighLogic.LoadedScene == GameScenes.SPACECENTER || HighLogic.LoadedScene == GameScenes.TRACKSTATION))
                 return FlightDriver.StartupBehaviour == FlightDriver.StartupBehaviours.NEW_FROM_FILE
                     ? TryStartLaunchFromBase() : TryStartFromBase();
@@ -645,6 +653,7 @@ namespace Seamless
             lowerThird = true;
             staticDepart = true;
             launchCarry = false;
+            baseCarry = false;
             doorLook = PlanDoorLook(launchFacility);
             Log.Info("launching " + name + " from " + launchFacility + " to " + FlightDriver.LaunchSiteName);
             BeginCommon(new NullDriver(), () => Vector3d.zero, () => true, home, 10.0, false, GameScenes.FLIGHT, Kind.Launch);
@@ -815,6 +824,68 @@ namespace Seamless
         /// "door", else the direction the far scenery clusters in (the backdrop is only modelled
         /// where the doors look out). Returns the heading (deg, NaN if none) and the point to look
         /// at (NaN when only a direction is known). Logs what it found.</summary>
+        // A launch from the Space Center / Tracking Station (Kerbal Construction Time): the camera that
+        // was left, against the home planet (its own rotating frame), so the flight scene opens on it.
+        private bool baseCarry;
+        private Vector3d baseCarryRel;
+        private Quaternion baseCarryRot;
+        private double baseCarryTan;
+
+        private void CaptureBaseView(CelestialBody home)
+        {
+            baseCarry = false;
+            try
+            {
+                if (home == null) return;
+                Vector3d cam;
+                Quaternion rot;
+                float fov;
+                if (HighLogic.LoadedScene == GameScenes.TRACKSTATION)
+                {
+                    PlanetariumCamera pc = PlanetariumCamera.fetch;
+                    Camera c = pc != null ? pc.GetComponent<Camera>() : null;
+                    if (pc == null || c == null) return;
+                    cam = ScaledSpace.ScaledToLocalSpace(pc.transform.position);
+                    rot = pc.transform.rotation;
+                    fov = c.fieldOfView;
+                }
+                else
+                {
+                    FlightCamera fc = FlightCamera.fetch;
+                    if (fc == null) return;
+                    cam = (Vector3d)fc.transform.position;
+                    rot = fc.transform.rotation;
+                    Camera c = fc.mainCamera != null ? fc.mainCamera : Camera.main;
+                    fov = c != null ? c.fieldOfView : fc.FieldOfView;
+                }
+                Quaternion inv = Quaternion.Inverse(BodyRotation(home));
+                baseCarryRel = (Vector3d)(inv * (Vector3)(cam - home.position));
+                baseCarryRot = inv * rot;
+                baseCarryTan = Math.Tan(fov * 0.5 * Math.PI / 180.0);
+                baseCarry = true;
+            }
+            catch (Exception e) { Log.Warn("launch view: " + e.Message); }
+        }
+
+        /// <summary>The view left at the Space Center / Tracking Station, on the real planet now.</summary>
+        private bool BaseCarryPose(Vessel v, Vector3d anchor, out CamPose pose)
+        {
+            pose = default(CamPose);
+            baseCarry = false;
+            try
+            {
+                CelestialBody home = FlightGlobals.GetHomeBody();
+                if (home == null || v == null || v.mainBody != home) return false;
+                Quaternion q = BodyRotation(home);
+                Vector3d cam = home.position + (Vector3d)(q * (Vector3)baseCarryRel);
+                pose = new CamPose(cam - anchor, q * baseCarryRot, baseCarryTan);
+                Log.Info(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "launch shot: the view that was left, {0:F1} km from the craft", (cam - anchor).magnitude / 1000.0));
+                return true;
+            }
+            catch (Exception e) { Log.Warn("launch view: " + e.Message); return false; }
+        }
+
         /// <summary>"pad" as a word ("obj_pad", "ksp_pad_tank", "launchpad"), not inside another one
         /// ("sciNotepad").</summary>
         private static bool IsPadName(string lower)
@@ -978,6 +1049,7 @@ namespace Seamless
             staticDepart = true;
             carryValid = false;
             launchCarry = false;
+            CaptureBaseView(home);
             Log.Info("launching " + name + " (" + launchFacility + ") to " + FlightDriver.LaunchSiteName + " from the "
                      + (HighLogic.LoadedScene == GameScenes.SPACECENTER ? "Space Center" : "Tracking Station"));
             BeginCommon(new NullDriver(), () => Vector3d.zero, () => true, home, 10.0, false, GameScenes.FLIGHT, Kind.Launch);
@@ -1285,6 +1357,78 @@ namespace Seamless
             try { home = FlightGlobals.GetHomeBody(); } catch { }
             BeginCommon(new NullDriver(), () => Vector3d.zero, () => true, home, 10.0, false,
                         GameScenes.SPACECENTER, Kind.SaveLoad);
+            return true;
+        }
+
+        private static string gameLoadName;
+        private static int gameLoadFrame = -100000;
+
+        /// <summary>A save is being loaded from inside a game (quickload, a pause menu's Load).</summary>
+        internal static void NoteGameLoad(string name)
+        {
+            gameLoadName = name;
+            gameLoadFrame = Time.frameCount;
+        }
+
+        /// <summary>A save or the quicksave loaded while playing: the card ("&lt;save&gt;", "Quickload" /
+        /// "Loading &lt;file&gt;", the date, the save's funds, science and reputation) comes in over the
+        /// current view, then the loaded game opens - at the Space Center with the usual zoom down, or
+        /// in flight with the usual arrival on its craft.</summary>
+        private bool TryStartGameLoad(GameScenes scene)
+        {
+            S = Settings.Load();
+            if (!S.enabled || !S.saveLoadTransition) return false;
+            Game g = HighLogic.CurrentGame;   // already the loaded game
+            if (g == null) return false;
+            string mode = ModeName(g);
+            if (mode == null) return false;   // missions, scenarios, tutorials
+            string file = gameLoadName ?? "";
+            string what = file.Equals("quicksave", StringComparison.OrdinalIgnoreCase) ? "Quickload"
+                        : file.Equals("persistent", StringComparison.OrdinalIgnoreCase) || file.Length == 0 ? "Loading the save"
+                        : "Loading " + file;
+            string name = HighLogic.SaveFolder;
+            if (string.IsNullOrEmpty(name)) name = g.Title;
+            if (string.IsNullOrEmpty(name)) name = "Kerbal Space Program";
+            double ut = 0.0;
+            try { if (g.flightState != null) ut = g.flightState.universalTime; } catch { }
+            string date;
+            try { date = KSPUtil.PrintDate(ut, false); } catch { date = ""; }
+            var lines = new List<string> { what + "   \u00b7   " + mode + (string.IsNullOrEmpty(date) ? "" : "   \u00b7   " + date) };
+            Kind k = Kind.SaveLoad;
+            if (scene == GameScenes.FLIGHT)
+            {
+                // the craft it opens on (as the VAB / SPH -> craft flow)
+                ProtoVessel pv = null;
+                try
+                {
+                    Game fg = FlightDriver.StartupBehaviour == FlightDriver.StartupBehaviours.RESUME_SAVED_CACHE && FlightDriver.FlightStateCache != null
+                              ? FlightDriver.FlightStateCache : g;
+                    int idx = FlightDriver.FocusVesselAfterLoad;
+                    var list = fg != null && fg.flightState != null ? fg.flightState.protoVessels : null;
+                    if (list != null && idx >= 0 && idx < list.Count) pv = list[idx];
+                }
+                catch { }
+                if (pv == null) return false;
+                CelestialBody b = null;
+                try { b = FlightGlobals.Bodies[pv.orbitSnapShot.ReferenceBodyIndex]; } catch { }
+                targetId = pv.vesselID;
+                lines.Add((string.IsNullOrEmpty(pv.vesselName) ? "Vessel" : pv.vesselName) + "   \u00b7   " + ProtoSituation(pv, b));
+                k = Kind.VesselSwitch;
+            }
+            else lines.AddRange(CardFacts.Save(g));
+            titleText = name;
+            detailText = string.Join("\n", lines.ToArray());
+            framedBody = null;
+            lowerThird = true;
+            switchVessel = null;
+            staticDepart = true;
+            carryValid = false;
+            menuViewValid = false;
+            Log.Info("loading " + (file.Length > 0 ? "'" + file + "'" : "a save") + " from " + HighLogic.LoadedScene + " into " + scene
+                     + " (" + name + ", " + mode + ", " + date + ")");
+            CelestialBody home = null;
+            try { home = FlightGlobals.GetHomeBody(); } catch { }
+            BeginCommon(new NullDriver(), () => Vector3d.zero, () => true, home, 10.0, false, scene, k);
             return true;
         }
 
@@ -1838,6 +1982,14 @@ namespace Seamless
             frozenPlanetOnScreen = false;
             turn.Reset();
             phase = Phase.Depart;
+            // Parallax keeps no far-model textures loaded in the Space Center: the bodies this move
+            // flies to or over, loaded before the preload holds Unity's load queue
+            if (HighLogic.LoadedScene == GameScenes.SPACECENTER && !staticDepart)
+            {
+                var show = new List<CelestialBody>(ParallaxScaled.WithParents(fromBody));
+                show.AddRange(ParallaxScaled.WithParents(travelBody));
+                ParallaxScaled.EnsureLoaded(show, "the departure from the Space Center");
+            }
             preloaded = S.preloadScene && !inSceneSwitch && ScenePreload.Start(scene);
             if (preloaded && S.dynamicTiming)
             {
@@ -1994,7 +2146,11 @@ namespace Seamless
             }
             travelBody = body;
             travelSubject = () => body.position;
-            Log.Info("to the " + place + ": flying to " + body.bodyName);
+            double farKm = -1;
+            if (scene == GameScenes.SPACECENTER) NearKsc(v, body, KscSite(body), out farKm);
+            Log.Info("to the " + place + ": flying to " + body.bodyName
+                     + (farKm >= 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                         " ({0} {1:F0} km from the Space Center, {2:F1} km up{3})", v.vesselName, farKm, v.altitude / 1000.0, recovery ? ", recovered" : "") : ""));
             BeginFromFlight(v, fc, scene, Kind.SpaceCenter);
         }
 
@@ -2514,7 +2670,7 @@ namespace Seamless
                     break;
 
                 case Phase.PendingLoad:
-                    KscTerrainOn();
+                    KscTerrainOn(true);
                     Unpause();
                     phase = Phase.Loading;
                     t = 0;
@@ -2585,8 +2741,16 @@ namespace Seamless
             cam = TerrainClamp(cam);
             rot = Turn(rot);
             drv.Apply(cam, rot, tanV, weight);
-            if (HighLogic.LoadedScene == GameScenes.SPACECENTER && drv is CameraRig)
-                KscTerrainSwitch(FlightGlobals.GetHomeBody(), cam);
+            // the terrain by the camera's altitude: the Space Center never does it, and in flight
+            // KSP's own switch waits on game time (PQS.UpdateSphere: WaitForSeconds), which the
+            // departure has frozen - a climb from a low craft (or out of the map view, which had
+            // switched the terrain on at the craft) kept Scatterer's close-up mode out in space,
+            // where it draws no atmosphere (2026-11-28)
+            if (drv is CameraRig)
+            {
+                if (HighLogic.LoadedScene == GameScenes.SPACECENTER) KscTerrainSwitch(FlightGlobals.GetHomeBody(), cam);
+                else if (HighLogic.LoadedSceneIsFlight && FlightGlobals.currentMainBody != null) KscTerrainSwitch(FlightGlobals.currentMainBody, cam);
+            }
             lastCam = cam; lastRot = rot; lastTanV = tanV;
             SetDepartScaledFix(cam);
             if (withOverlay)
@@ -2742,7 +2906,13 @@ namespace Seamless
             // float precision: centimetres at Kerbin, a few hundred metres at the Sun)
             if (s < 0.02) cam = Vector3d.Lerp(anchor + departStart.Off, cam, s / 0.02);
             Vector3 upR = Vector3.Slerp(departStart.Rot * Vector3.up, departMid.Rot * Vector3.up, (float)s);
-            rot = ShotSolver.AimAnyRay(AboveHorizonOf(travelSubject() - cam, cam - Pd, departBody.Radius), new Vector3d(0, 0, 1), (Vector3d)upR);
+            // a subject above the surface that the planet hides (a craft on the far side) is looked for
+            // at the horizon; the planet itself or a place on it (the Space Center, a planet shot's
+            // centre) is looked at - lifted, the view of the centre turned to an arbitrary point on
+            // the horizon (recovery / Space Center from a landed craft, 2026-11-28)
+            Vector3d look = travelSubject() - cam;
+            if ((travelSubject() - Pd).magnitude > departBody.Radius * 1.01) look = AboveHorizonOf(look, cam - Pd, departBody.Radius);
+            rot = ShotSolver.AimAnyRay(look, new Vector3d(0, 0, 1), (Vector3d)upR);
             // never lower than where the camera started (or the clear height, if it started above it)
             double floor = Math.Min(safeRadius, Math.Min((anchor + departStart.Off - Pd).magnitude, (anchor + departMid.Off - Pd).magnitude));
             cam = OutsideSphere(cam, Pd, floor);
@@ -3192,6 +3362,10 @@ namespace Seamless
                 // the rest of the departure's move: from where its last frame left the camera
                 var from = new CamPose(lastCam - anchor, lastRot, lastTanV);
                 estPose = a => from;
+            }
+            else if (kind == Kind.Launch && baseCarry && BaseCarryPose(v, anchor, out CamPose left))
+            {
+                estPose = a => left;
             }
             else if (kind == Kind.Launch && launchCarry && LaunchCarryPose(v, anchor, out CamPose carried))
             {
@@ -4013,6 +4187,8 @@ namespace Seamless
             Transform ct = fc != null ? fc.transform.parent : null;
             CelestialBody home = FlightGlobals.GetHomeBody();
             if (ct == null || home == null || ScaledCamera.Instance == null) { BeginReveal(); return; }
+            // the zoom down starts out in space: the planet's far model, as Parallax shows it in flight
+            ParallaxScaled.EnsureLoaded(new[] { home }, "the Space Center arrival");
 
             kscScc = UnityEngine.Object.FindObjectOfType<SpaceCenterCamera2>();
             kscCt = ct;
@@ -4221,6 +4397,7 @@ namespace Seamless
             {
                 kscWarmDoneAt = t;
                 Milestone(t > S.settleMaxSeconds * Speed() ? "Space Center view still busy, going on" : "Space Center view built");
+                HoldTerrainDetail();
             }
             // the planet shot itself needs no settling of its own (the terrain is off up there):
             // the card goes as soon as the Space Center view is built
@@ -4425,6 +4602,7 @@ namespace Seamless
         {
             try
             {
+                if (kscPqs != null && home != null && !ReferenceEquals(kscPqs, home.pqsController)) KscTerrainOn(true);   // another planet now
                 if (kscPqs == null)
                 {
                     kscPqs = home.pqsController;
@@ -4454,13 +4632,75 @@ namespace Seamless
             catch (Exception e) { Log.Warn("terrain switch: " + e.Message); kscPqs = null; }
         }
 
-        /// <summary>The terrain is on again whatever happened (the Space Center needs it).</summary>
-        private void KscTerrainOn()
+        private PQS detailPqs;
+        private Transform detailPrevTarget;
+        private GameObject detailProxy;
+
+        /// <summary>
+        /// The terrain's detail stays on the Space Center view built under the card. The terrain
+        /// subdivides around its target (the camera): back on during the zoom down at 160 km, it
+        /// merged the view built under the card away and rebuilt it on the way down - fast camera
+        /// moves also cap its detail level - so the detail popped in on the final approach. Its
+        /// target is now a point at the built view (on the planet); the camera stays its secondary
+        /// target, which sets how far it reaches (the horizon), so nothing in view is cut off.
+        /// </summary>
+        private void HoldTerrainDetail()
         {
+            ReleaseTerrainDetail();
+            try
+            {
+                CelestialBody home = FlightGlobals.GetHomeBody();
+                PQS pqs = home != null ? home.pqsController : null;
+                FlightCamera fc = FlightCamera.fetch;
+                if (pqs == null || fc == null) return;
+                detailProxy = new GameObject("Seamless terrain detail point");
+                detailProxy.transform.SetParent(pqs.transform, false);
+                detailProxy.transform.position = fc.transform.position;
+                detailPrevTarget = pqs.target;
+                detailPqs = pqs;
+                pqs.SetTarget(detailProxy.transform);
+                Diag(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "terrain detail held at the Space Center view ({0:F0} m up)", (fc.transform.position - (Vector3)home.position).magnitude - home.Radius));
+            }
+            catch (Exception e) { Log.Warn("terrain detail hold: " + e.Message); ReleaseTerrainDetail(); }
+        }
+
+        private void ReleaseTerrainDetail()
+        {
+            try
+            {
+                if (detailPqs != null)
+                {
+                    Transform back = FlightCamera.fetch != null ? FlightCamera.fetch.transform : detailPrevTarget;
+                    if (back != null) detailPqs.SetTarget(back);
+                }
+            }
+            catch (Exception e) { Log.Warn("terrain detail release: " + e.Message); }
+            if (detailProxy != null) UnityEngine.Object.Destroy(detailProxy);
+            detailProxy = null;
+            detailPqs = null;
+            detailPrevTarget = null;
+        }
+
+        /// <summary>The terrain is on again whatever happened (the Space Center needs it).</summary>
+        private void KscTerrainOn(bool leaving = false)
+        {
+            ReleaseTerrainDetail();
             // the Space Center needs its terrain; in flight KSP's own check takes over again
-            // (the craft in space keeps the distant planet unless it is low enough for terrain)
+            // (the craft in space keeps the distant planet unless it is low enough for terrain) -
+            // but only once game time runs, so a transition that ends in flight puts it back on
+            // for a craft low enough for it; a scene that is about to load needs nothing
             if (!HighLogic.LoadedSceneIsFlight)
                 try { if (kscPqs != null && !kscPqs.isActive) kscPqs.ActivateSphere(); } catch { }
+            else if (!leaving)
+                try
+                {
+                    Vessel av = FlightGlobals.ActiveVessel;
+                    if (kscPqs != null && !kscPqs.isActive && av != null && av.mainBody != null
+                        && ReferenceEquals(av.mainBody.pqsController, kscPqs) && av.altitude < kscPqsOffAbove)
+                        kscPqs.ActivateSphere();
+                }
+                catch { }
             if (kscPqs != null && kscPqsHeld > 0)
                 Log.Info("terrain back on (KSP's own terrain update was held off for " + kscPqsHeld + " frames while it was off)");
             kscPqsHeld = 0;

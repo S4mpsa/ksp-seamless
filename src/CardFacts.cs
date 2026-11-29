@@ -175,6 +175,17 @@ namespace Seamless
             return Unit(m, "minute");
         }
 
+        /// <summary>A planet's day in hours ("6 hours", "18.3 hours", "640 hours"): "1 day 3 hours"
+        /// read oddly for the length of a day itself (in the game's days).</summary>
+        public static string DayHours(double s)
+        {
+            double h = s / 3600.0;
+            if (h < 1.0) return Duration(s);
+            double r = h < 100.0 ? Math.Round(h, 1) : Math.Round(h);
+            string txt = r.ToString(r == Math.Floor(r) ? "N0" : "N1", Inv);
+            return txt + (txt == "1" ? " hour" : " hours");
+        }
+
         private static string Unit(long n, string u) { return n.ToString("N0", Inv) + " " + u + (n == 1 ? "" : "s"); }
 
         // ------------------------------------------------------------------ planet
@@ -199,7 +210,7 @@ namespace Seamless
                 if (!b.isStar)
                 {
                     if (b.tidallyLocked) last.Add("Tidally locked");
-                    else if (b.rotates && b.solarDayLength > 0 && !double.IsInfinity(b.solarDayLength)) last.Add("Day " + Duration(b.solarDayLength));
+                    else if (b.rotates && b.solarDayLength > 0 && !double.IsInfinity(b.solarDayLength)) last.Add("Day " + DayHours(b.solarDayLength));
                 }
                 int n = b.orbitingBodies != null ? b.orbitingBodies.Count : 0;
                 if (n > 0) last.Add(n + (b.isStar ? (n == 1 ? " planet" : " planets") : (n == 1 ? " moon" : " moons")));
