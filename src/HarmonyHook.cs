@@ -79,6 +79,16 @@ namespace Seamless
             }
             catch (Exception e) { Log.Warn("IMGUI hold not installed: " + e.Message); }
 
+            // muteAudio: the game's VolumeNormalizer eases the listener's volume back towards the master
+            // volume every Update, all the way in one step on a long frame (a load). It is left out
+            // while a transition holds the volume, or sound gets through until the next LateUpdate.
+            try
+            {
+                harmony.Patch(AccessTools.Method(typeof(VolumeNormalizer), "Update"),
+                              prefix: new HarmonyMethod(typeof(HarmonyHook), nameof(VolumeNormalizerPrefix)));
+            }
+            catch (Exception e) { Log.Warn("audio hold not installed: " + e.Message); }
+
             // KSPTextureLoader refuses blocking loads while a scene switch is pending (it would wait on
             // Unity's async queue). The queue is stalled the whole time a preloaded scene is held, so
             // it is told the switch is pending then too: its loads go async instead of hanging the game.
@@ -206,6 +216,12 @@ namespace Seamless
                 if (e != null && e.type != EventType.Layout && e.type != EventType.Used) e.type = EventType.Ignore;
             }
             catch { }
+        }
+
+        private static bool VolumeNormalizerPrefix()
+        {
+            try { return !Transitions.HoldingAudio; }
+            catch { return true; }
         }
 
         private static bool ShowUIPrefix()

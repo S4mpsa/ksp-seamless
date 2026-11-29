@@ -2621,13 +2621,17 @@ namespace Seamless
         private const float AudioFadeOutSeconds = 0.3f, AudioFadeInSeconds = 1f;
         private float audioGain = 1f;   // 1 = the game's own volume, 0 = silent
         private bool audioHeld;
+        /// <summary>A transition has the listener's volume (muted, or fading back in): the game's
+        /// VolumeNormalizer is kept from moving it.</summary>
+        internal static bool HoldingAudio => instance != null && instance.audioHeld;
 
         /// <summary>
         /// Setting muteAudio: no sound for the length of a transition. The old scene's sounds, the
         /// music and whatever the new scene starts while it loads all go through the one listener,
         /// whose volume is the game's master volume: it fades to zero when a transition starts and
-        /// back when it is done. Set in LateUpdate, after the game's own volume control
-        /// (VolumeNormalizer eases the listener back towards the master volume every Update).
+        /// back when it is done. The game's own volume control (VolumeNormalizer, which eases the
+        /// listener back towards the master volume every Update) is switched off meanwhile by
+        /// HarmonyHook; set in LateUpdate all the same, in case that patch is missing.
         /// </summary>
         private void HoldAudio()
         {
