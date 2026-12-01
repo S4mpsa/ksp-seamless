@@ -140,6 +140,8 @@ namespace Seamless
             CamPose p = Pose();
             Vector3d anchor = rig.Anchor(vessel);
             Vector3d cam = CameraRig.ClampAltitude(anchor + p.Off, anchor, body);
+            // the same terrain floor the flights use: the shot glides over the real ground
+            cam = TerrainFloor.SoftGround(body, cam, 4.0, 8.0);
             rig.Apply(cam, p.Rot, p.TanV, shotWeight);
             overlay.Apply(OverlayState(cam, p.Rot, p.TanV));
         }

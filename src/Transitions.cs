@@ -773,6 +773,24 @@ namespace Seamless
                 doorFromPos = doorCam.position;
                 doorFromRot = doorCam.rotation;
                 doorToPos = new Vector3(centre.x, floorY + eye, centre.z) + dir * (0.5f * doorDist);
+                // the move must not run through the building: stop at the first wall on the way
+                Vector3 doorToDir = doorToPos - doorFromPos;
+                float doorLen = doorToDir.magnitude;
+                if (doorLen > 1f)
+                {
+                    try
+                    {
+                        foreach (RaycastHit hit in Physics.RaycastAll(doorFromPos, doorToDir.normalized, doorLen - 1f, ~0, QueryTriggerInteraction.Ignore))
+                        {
+                            if (hit.collider == null || IsPart(hit.collider)) continue;
+                            doorToPos = doorFromPos + doorToDir.normalized * Math.Max(1f, Math.Min(doorLen, hit.distance - 1f));
+                            Log.Info(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                                "door look: stopped at '{0}' ({1:F1} m in)", hit.collider.gameObject.name, (doorToPos - doorFromPos).magnitude));
+                            break;
+                        }
+                    }
+                    catch (Exception e) { Log.Warn("door look raycast: " + e.Message); }
+                }
                 doorToRot = Quaternion.LookRotation(dir, Vector3.up);
                 doorFromTan = Math.Tan(c.fieldOfView * 0.5 * Math.PI / 180.0);
                 doorToTan = Math.Tan(S.cameraFov * 0.5 * Math.PI / 180.0);
@@ -1441,6 +1459,32 @@ namespace Seamless
             public string Describe;
         }
 
+        // The building's oriented box, captured at plan time (FacadePose): a short no-rise
+        // flight to the facade can still arc into a crane or a corner - the path is pushed out
+        // of it (a handful of metres of margin).
+        private bool facadeBoxValid;
+        private Vector3d facadeBoxCentre;
+        private Vector3 facadeBoxExtents;
+        private Quaternion facadeBoxRot;
+
+        /// <summary>Pushes a point out of an oriented box with a margin on every axis (if inside it).
+        /// The box is given in world coordinates (centre, extents, rotation).</summary>
+        private static Vector3d OutsideBox(Vector3d p, Vector3d centre, Vector3 extents, Quaternion rot, double margin)
+        {
+            Vector3d rel = p - centre;
+            Vector3 loc = Quaternion.Inverse(rot) * (Vector3)rel;
+            Vector3 ext = extents + Vector3.one * (float)margin;
+            if (Mathf.Abs(loc.x) > ext.x || Mathf.Abs(loc.y) > ext.y || Mathf.Abs(loc.z) > ext.z) return p;
+            float px = ext.x - Mathf.Abs(loc.x);
+            float py = ext.y - Mathf.Abs(loc.y);
+            float pz = ext.z - Mathf.Abs(loc.z);
+            Vector3 push;
+            if (px <= py && px <= pz) push = Vector3.right * (loc.x >= 0f ? 1f : -1f) * px;
+            else if (py <= pz) push = Vector3.up * (loc.y >= 0f ? 1f : -1f) * py;
+            else push = Vector3.forward * (loc.z >= 0f ? 1f : -1f) * pz;
+            return centre + (Vector3d)(rot * (loc + push));
+        }
+
         /// <summary>
         /// The view of the VAB / SPH from outside: in front of the side facing its launch site (the
         /// VAB's doors toward the pad, the SPH's toward the runway; the camera's side when that site
@@ -1454,6 +1498,7 @@ namespace Seamless
             var fac = Facility(f == EditorFacility.SPH ? "SpaceplaneHangar" : "VehicleAssemblyBuilding");
             if (fac == null || fac.facilityTransform == null) return false;
             if (!BuildingBox(fac.facilityTransform, out Vector3d bc, out Vector3 ext, out Quaternion brot, out string boxHow)) return false;
+            facadeBoxValid = true; facadeBoxCentre = bc; facadeBoxExtents = ext; facadeBoxRot = brot;
             Vector3d up = (bc - home.position).normalized;
             string sideFrom = f == EditorFacility.SPH ? "the runway" : "the launch pad";
             var site = Facility(f == EditorFacility.SPH ? "Runway" : "LaunchPad");
@@ -1605,40 +1650,10 @@ namespace Seamless
         /// Radius (from the planet's centre) of what is below a point: with buildings = a ray down
         /// against the local scenery (terrain and buildings); otherwise, or when the ray finds
         /// nothing, the terrain height of the planet's surface definition; never under the sea.
+        /// Lives in TerrainFloor (shared with the arrival shot); the private forwarder keeps the
+        /// call sites unchanged.
         /// </summary>
-        private static double GroundRadius(CelestialBody b, Vector3d p, bool withBuildings)
-        {
-            Vector3d rel = p - b.position;
-            double r = rel.magnitude;
-            double g = -1.0;
-            if (r < 1.0) return b.Radius;
-            Vector3d up = rel / r;
-            double terrain = -1.0;
-            try
-            {
-                // by latitude / longitude: PQS.GetRelativePosition uses the PQS's cached rotation,
-                // which read the terrain somewhere else (1030 m under the VAB at the Space Center)
-                if (b.pqsController != null)
-                    terrain = b.Radius + b.TerrainAltitude(b.GetLatitude(p), b.GetLongitude(p), true);
-            }
-            catch { }
-            if (double.IsNaN(terrain)) terrain = -1.0;
-            if (withBuildings && r - b.Radius < 30000.0)
-            {
-                try
-                {
-                    if (Physics.Raycast((Vector3)(p + up * 3000.0), (Vector3)(-up), out RaycastHit hit, 6000f, 1 << 15, QueryTriggerInteraction.Ignore))
-                        g = ((Vector3d)hit.point - b.position).magnitude;
-                }
-                catch { }
-                // ground slabs and aprons count; a roof, canopy or crane over the spot does not
-                if (g > 0.0 && terrain > 0.0 && g > terrain + 25.0) g = terrain;
-            }
-            if (g < 0.0) g = terrain;
-            if (g < 0.0) g = b.Radius;
-            if (b.ocean) g = Math.Max(g, b.Radius);
-            return g;
-        }
+        private static double GroundRadius(CelestialBody b, Vector3d p, bool withBuildings) => TerrainFloor.GroundRadius(b, p, withBuildings);
 
         /// <summary>The ground beside a Space Center building: the ground found there, but never
         /// below the terrain under the building itself (a miss or the sea read off its edge).</summary>
@@ -1652,20 +1667,10 @@ namespace Seamless
         /// <summary>
         /// Keeps a camera above the terrain + margin with a soft floor: well above it nothing
         /// changes, near it the camera eases up smoothly (a hard clamp shows as a sudden flat
-        /// glide along the ground).
+        /// glide along the ground). Lives in TerrainFloor; the private forwarder keeps the call
+        /// sites unchanged.
         /// </summary>
-        private static Vector3d SoftGround(CelestialBody b, Vector3d cam, double margin, double k)
-        {
-            if (b == null) return cam;
-            Vector3d rel = cam - b.position;
-            double r = rel.magnitude;
-            if (r < 1.0 || r - b.Radius > 20000.0) return cam;
-            double floor = GroundRadius(b, cam, false) + margin;
-            double h = r - floor;
-            double hs = 0.5 * (h + Math.Sqrt(h * h + k * k));   // smooth max(h, 0)
-            if (hs - h < 0.01) return cam;
-            return b.position + rel * ((floor + hs) / r);
-        }
+        private static Vector3d SoftGround(CelestialBody b, Vector3d cam, double margin, double k) => TerrainFloor.SoftGround(b, cam, margin, k);
 
         private static string SiteLabel(string site)
         {
@@ -1915,6 +1920,7 @@ namespace Seamless
             waitUnpack = unpackLogged = false;
             retStart = -1;
             riseRequired = false;
+            facadeBoxValid = false;
             preloaded = cardSkipped = holdCut = false;
             cardEndAt = -1f;
             directFlight = directArrive = false;
@@ -2420,9 +2426,14 @@ namespace Seamless
             double back = Math.Max(30.0, 7.0 * size);
             Vector3d off = -toward * back + up * (0.22 * back);
 
-            // Low down (landed, flying, very low orbit), or the destination below the horizon:
-            // first rise to a clear point well above the terrain, swung around the planet just far
-            // enough that the way to the destination clears it; only then the zoom.
+            // A planet-scale rise is needed only when the destination is not in the camera's straight
+            // line of sight: behind the planet (a craft on the far side), or a direct in-place switch
+            // from a low start (the craft in a very low orbit of the same planet sits inside the safe
+            // sphere, so a climb clear of it is wanted). A surface destination on the near side (a
+            // landed craft on the same planet, the launch site, the Space Center) goes straight to the
+            // shot with the continuous pan: the floor never lets the camera dip below where the flight
+            // started, the soft terrain floor keeps it above the ground, and the flight does not climb
+            // to a clear point and zoom back down to a 46 km aerial view just to arrive at it.
             bool low = rv < safeRadius;
             // a subject above this planet's surface (a craft in orbit of it) counts too: without the
             // swing below, the zoom to a craft on the far side went through the planet, was pushed
@@ -2431,7 +2442,7 @@ namespace Seamless
             double rSubject = (subject - Pd).magnitude;
             bool subjectAbove = !sameBody || rSubject > departBody.Radius * 1.01;
             bool blocked = subjectAbove && !SegmentClears(anchor + off, subject, Pd, safeRadius);
-            bool clear = !noRise && (low || blocked);
+            bool clear = !noRise && (blocked || (low && inSceneSwitch));
             riseRequired = clear;
             if (clear)
             {
@@ -2489,7 +2500,7 @@ namespace Seamless
             turnW = 0.0;
             Log.Info(string.Format(System.Globalization.CultureInfo.InvariantCulture,
                 "flight: {0}{1:F0} km to {2:F0} km from {3}'s centre, {4:F1} s",
-                clear ? (low ? "rise first (low), " : "rise first (destination behind the planet), ") : "",
+                clear ? (blocked ? "rise first (destination behind the planet), " : "rise first, ") : "",
                 dm / 1000.0, de / 1000.0, travelBody.bodyName, turnSeconds + travelSeconds));
         }
 
@@ -2722,6 +2733,27 @@ namespace Seamless
                 double s = Math.Min(1.0, t / Math.Max(0.1, turnSeconds + travelSeconds));
                 double d = pullFrom * (Math.Exp(Math.Log(pullTo / pullFrom) * s * s) - 1.0);
                 Vector3d back = (Vector3d)(departStart.Rot * Vector3.back);
+                // The pull must never run toward the departure planet: the view can be pointed
+                // off it (at the craft on the ground, the horizon, the Sun), and the pull then
+                // plunged straight into it. Cut the toward-the-planet part of the pull direction
+                // (a pull that runs mostly at the planet rises off it instead) - the radius can
+                // only grow, so the camera can only recede and never gets closer than the start.
+                if (departBody != null && departBody.Radius > 0)
+                {
+                    Vector3d rel = anchor + departStart.Off - departBody.position;
+                    double rStart = rel.magnitude;
+                    if (rStart > departBody.Radius * 1.001)
+                    {
+                        Vector3d outward = rel / rStart;
+                        Vector3d toward = -outward;
+                        double towardDot = Vector3d.Dot(back, toward);   // > 0 = the pull runs at the planet
+                        if (towardDot > 0.0)
+                        {
+                            Vector3d cut = back - toward * towardDot;   // the side-and-away part
+                            back = cut.sqrMagnitude < 0.15f ? outward : cut.normalized;
+                        }
+                    }
+                }
                 cam = anchor + departStart.Off + back * d;
                 rot = departStart.Rot;
                 tanV = departStart.TanV;
@@ -2842,6 +2874,9 @@ namespace Seamless
                 if (departBody == travelBody) floor = Math.Min(floor, (endCam - Pd).magnitude);
                 // planet-scale flights only: a hop to a building is kept up by the soft terrain floor
                 if (!noRise) cam = OutsideSphere(cam, Pd, floor);
+                // the flight curves around the building's middle, but a corner or a crane can still
+                // catch a path: push the camera out of the building (a little margin)
+                if (noRise && facadeBoxValid) cam = OutsideBox(cam, facadeBoxCentre, facadeBoxExtents, facadeBoxRot, 8.0);
             }
             else
             {
@@ -3999,12 +4034,15 @@ namespace Seamless
             // switch frame on - the terrain switched on far out drew a one-frame jump at the switch.
             if (directArrive) KscTerrainSwitch(v.mainBody, cam);
             SetScaledFix(v, cam);
-            if (kind == Kind.Launch)
+            // stay above the ground while the zoom lands (the hand-back pose stays exact); the
+            // floor only engages when the camera is close to the terrain - aerial shots (well
+            // above it) go through untouched
+            double s = ReturnS(arrivePace);
+            if (s < 1.0 && v.mainBody != null)
             {
-                // the flight from the building's entrance stays above the ground; the floor lets go
-                // as the zoom lands, so the hand-back pose is exact
-                double s = ReturnS(arrivePace);
-                if (s < 1.0) { Vector3d lifted = SoftGround(v.mainBody, cam, 3.0, 6.0); cam = lifted + (cam - lifted) * s; }
+                double rCam = (cam - v.mainBody.position).magnitude;
+                double gNow = GroundRadius(v.mainBody, cam, false);
+                if (rCam - gNow < 5000.0) { Vector3d lifted = SoftGround(v.mainBody, cam, 3.0, 6.0); cam = lifted + (cam - lifted) * s; }
             }
             p.Rot = Turn(p.Rot);
             rig.Apply(cam, p.Rot, p.TanV, skyWeight);
@@ -4163,7 +4201,13 @@ namespace Seamless
                 Log.Info(string.Format(System.Globalization.CultureInfo.InvariantCulture,
                     "menu view: planet '{0}' r {1:G4} (layer {2}), light '{3}' {4:F2}, camera {5:F2} radii out, fov {6:F1} deg, planet {7:F2} of the half-height, facing {8:F2}",
                     best.gameObject.name, rMenu, best.gameObject.layer, sun.gameObject.name, sun.intensity, dist, mc.fieldOfView, size, facing));
-                if (dist <= 1.05 || facing < 0.3f || size < 0.05) { Log.Info("menu view: the planet is not the menu's subject - the usual shot"); return; }
+                // the only honest failure is the camera inside the planet - the view is still
+                // carried (it is what the frozen frame shows), even when the planet is small in
+                // frame or the camera looks mostly away from it: the arrival re-poses it, and a
+                // real menu view beats a fresh solve every time
+                if (dist <= 1.05f) { Log.Info("menu view: the camera is inside the planet - the usual shot"); return; }
+                if (facing < 0.3f || size < 0.05) Log.Info(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "menu view: loose framing (planet {0:F2} of the half-height, facing {1:F2}) - still carried", size, facing));
                 menuCamRel = rel;
                 menuRotRel = Quaternion.Inverse(F) * mc.transform.rotation;
                 menuTan = tan;
