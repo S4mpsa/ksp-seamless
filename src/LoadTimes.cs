@@ -93,7 +93,7 @@ namespace Seamless
         private static void Parse(string s, List<float> into)
         {
             if (string.IsNullOrEmpty(s)) return;
-            foreach (string p in s.Split(','))
+            foreach (string p in s.Split(new[] { ',' }))
                 if (float.TryParse(p.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float v) && v >= 0f && v < 3600f)
                     Push(into, v);
         }

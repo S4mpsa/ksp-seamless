@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using HarmonyLib;
+using UnityEngine;
 using UnityEngine.SceneManagement;
 
 namespace Seamless
@@ -69,6 +70,27 @@ namespace Seamless
             }
             catch (Exception e) { Log.Warn("save-load hooks not installed: " + e.Message); }
 
+            QuickStartCompat.Patch(harmony);
+
+            // Mods' IMGUI windows need not follow those events (Kerbal Construction Time's don't): while
+            // a transition holds the HUD, every OnGUI call gets its repaint and input events blanked.
+            try
+            {
+                harmony.Patch(AccessTools.Method(typeof(GUIUtility), "BeginGUI"),
+                              postfix: new HarmonyMethod(typeof(HarmonyHook), nameof(BeginGuiPostfix)));
+            }
+            catch (Exception e) { Log.Warn("IMGUI hold not installed: " + e.Message); }
+
+            // muteAudio: the game's VolumeNormalizer eases the listener's volume back towards the master
+            // volume every Update, all the way in one step on a long frame (a load). It is left out
+            // while a transition holds the volume, or sound gets through until the next LateUpdate.
+            try
+            {
+                harmony.Patch(AccessTools.Method(typeof(VolumeNormalizer), "Update"),
+                              prefix: new HarmonyMethod(typeof(HarmonyHook), nameof(VolumeNormalizerPrefix)));
+            }
+            catch (Exception e) { Log.Warn("audio hold not installed: " + e.Message); }
+
             // KSPTextureLoader refuses blocking loads while a scene switch is pending (it would wait on
             // Unity's async queue). The queue is stalled the whole time a preloaded scene is held, so
             // it is told the switch is pending then too: its loads go async instead of hanging the game.
@@ -123,6 +145,34 @@ namespace Seamless
                 else Log.Warn("in-place vessel switch unavailable: FlightGlobals.setActiveVessel not found");
             }
             catch (Exception e) { Log.Warn("in-place vessel switch not installed: " + e.Message); }
+
+            // The Space Center camera's pivot (a SurfaceObject) remembers every transform under it,
+            // the flight camera's children included, and puts each back in place when the scene is
+            // left. A departure to another planet has the atmosphere and cloud mods drop the home
+            // planet's effects on the way, some of them children of that camera: the game then threw
+            // on the first destroyed one, and the rest of SpaceCenterCamera2's scene-switch handler
+            // (handing the flight camera back, destroying itself) never ran.
+            try
+            {
+                harmony.Patch(AccessTools.Method(typeof(SurfaceObject), nameof(SurfaceObject.ReturnToParent)),
+                              prefix: new HarmonyMethod(typeof(HarmonyHook), nameof(ReturnToParentPrefix)));
+            }
+            catch (Exception e) { Log.Warn("Space Center pivot guard not installed: " + e.Message); }
+        }
+
+        /// <summary>Destroyed children are swapped for the pivot's own transform, which the game's
+        /// loop skips.</summary>
+        private static void ReturnToParentPrefix(Transform[] ___children, Transform ___trf)
+        {
+            try
+            {
+                if (___children == null || ___trf == null) return;
+                int gone = 0;
+                for (int i = 0; i < ___children.Length; i++)
+                    if (___children[i] == null) { ___children[i] = ___trf; gone++; }
+                if (gone > 0) Log.Info("Space Center camera pivot: " + gone + " of " + ___children.Length + " remembered transforms were destroyed, left out");
+            }
+            catch { }
         }
 
         internal static bool InSceneSwitchReady;
@@ -182,6 +232,25 @@ namespace Seamless
         {
             if (!ReferenceEquals(__instance, GameEvents.onShowUI)) return true;
             try { return !Transitions.HoldingHud; }
+            catch { return true; }
+        }
+
+        /// <summary>Runs before each MonoBehaviour's OnGUI. Controls draw on Repaint events and react
+        /// to input events only; Layout stays, so GUILayout's bookkeeping is as on any frame.</summary>
+        private static void BeginGuiPostfix()
+        {
+            try
+            {
+                if (!Transitions.HoldingHud) return;
+                Event e = Event.current;
+                if (e != null && e.type != EventType.Layout && e.type != EventType.Used) e.type = EventType.Ignore;
+            }
+            catch { }
+        }
+
+        private static bool VolumeNormalizerPrefix()
+        {
+            try { return !Transitions.HoldingAudio; }
             catch { return true; }
         }
 

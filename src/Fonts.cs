@@ -67,7 +67,7 @@ namespace Seamless
             foreach (string line in File.ReadAllLines(basePath + ".metrics"))
             {
                 if (line.Length == 0 || line[0] == '#') continue;
-                string[] p = line.Split(' ');
+                string[] p = line.Split(new[] { ' ' });
                 switch (p[0])
                 {
                     case "name": face.Name = line.Substring(5); break;

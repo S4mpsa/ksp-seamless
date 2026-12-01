@@ -80,7 +80,7 @@ namespace Seamless
 
             Log.Info(string.Format(System.Globalization.CultureInfo.InvariantCulture,
                 "{0} {1} at {2} ({3}): {4} shot, fov {5:F2} deg, camera {6:F0} km from the centre, {7:F0} m from the vessel; vessel size {8:F1} m",
-                preview ? "preview" : "arrival", v.vesselName, body.bodyName, detailText.Split('\n')[0],
+                preview ? "preview" : "arrival", v.vesselName, body.bodyName, detailText.Split(new[] { '\n' })[0],
                 shot.Mode, 2.0 * Math.Atan(shot.TanV) * 180.0 / Math.PI, shot.Distance / 1000.0, shot.VesselDistance, vesselSize));
             if (S.debugLog)
             {

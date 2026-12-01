@@ -172,6 +172,8 @@ def main():
     ap.add_argument("--ksp", help="KSP install folder (default: KSPDIR, then the Steam libraries)")
     ap.add_argument("--csc", help="csc.dll or a csc executable (default: CSC, then the newest .NET SDK)")
     ap.add_argument("--out", help="output DLL (default: GameData/Seamless/Plugins/Seamless.dll)")
+    ap.add_argument("--allow-retooled", action="store_true",
+                    help="build against a KSP Retooled install (the DLL will NOT run on KSP 1.12.x)")
     a = ap.parse_args()
     global OUT
     if a.out:
@@ -179,6 +181,16 @@ def main():
 
     ksp = find_ksp(a.ksp)
     managed = managed_dir(ksp)
+    # One DLL serves KSP 1.12.x and Retooled only when built against 1.12.x: Retooled's newer base
+    # libraries make the compiler pick overloads 1.12's runtime does not have (1.2.3.0 shipped
+    # string.Split(char, StringSplitOptions): a MissingMethodException while KSP loaded the save,
+    # which left the game clock at zero).
+    retooled = (Path(ksp) / ".retooled").exists() or (Path(managed) / "UnityEngine.ManagedKernelModule.dll").is_file()
+    if retooled and not a.allow_retooled:
+        fail("%s is a KSP Retooled install: a DLL built against it does not run on KSP 1.12.x. "
+             "Pass --ksp <a KSP 1.12.x install> (or --allow-retooled for a Retooled-only test build)." % ksp)
+    if retooled:
+        print("WARNING: building against KSP Retooled - this DLL will NOT run on KSP 1.12.x")
     compiler = find_compiler(a.csc)
     sources = sorted((ROOT / "src").glob("*.cs"))
     if not sources:

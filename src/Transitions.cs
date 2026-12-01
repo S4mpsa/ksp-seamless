@@ -37,6 +37,8 @@ namespace Seamless
         /// <summary>A transition has hidden the HUD and is still running: KSP's ShowUI is held back
         /// (Cleanup shows it once the transition is over).</summary>
         internal static bool HoldingHud => instance != null && instance.phase != Phase.Idle && instance.uiHidden;
+        /// <summary>A transition is running (for other mods' screens drawn over the game).</summary>
+        internal static bool Busy => instance != null && instance.phase != Phase.Idle;
         private static bool bypass;
 
         private enum Phase { Idle, Depart, Capture, PendingLoad, Loading, Arrive, ArriveKsc, Reveal }
@@ -207,6 +209,8 @@ namespace Seamless
 
         // frozen frame / text
         private Overlay overlay;
+        private Overlay carriedOverlay;      // the card already up, for a load joined onto it (QuickStart)
+        private bool qsHold, qsHoldGaveUp;
         private bool lowerThird;
         private float frozenZoom = 1f;
         private Vector2 frozenPlanet;
@@ -337,6 +341,7 @@ namespace Seamless
             GameEvents.OnRevertToLaunchFlightState.Remove(OnRevertToLaunch);
             UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnUnitySceneLoaded;
             Application.logMessageReceived -= OnLog;
+            if (audioHeld) AudioListener.volume = GameSettings.MASTER_VOLUME;
         }
 
         /// <summary>Any scene change: KSP's loading screen is drawn normally again (under our card
@@ -383,6 +388,7 @@ namespace Seamless
         private void OnLevelWasLoaded(GameScenes scene)
         {
             if (loadIssued && scene == targetScene && !awaitReload) sceneArrived = true;
+            canvasScanFrame = 0;
             if (phase != Phase.Idle) hudSceneFrame = Time.frameCount;
         }
 
@@ -416,6 +422,12 @@ namespace Seamless
         {
             if (phase == Phase.Depart || phase == Phase.Capture || phase == Phase.PendingLoad)
                 return true;   // a second request while we are leaving: already on its way
+            if (phase == Phase.ArriveKsc && qsHold)
+            {
+                // QuickStart's Tracking Station route loads the buffer scene first, the target next
+                if (scene == GameScenes.LOADINGBUFFER) return true;
+                if (TryJoinQuickStart(scene)) return true;
+            }
             if (phase != Phase.Idle) return false;
             // a save (or the quicksave) loaded from inside a game: it starts at the Space Center or
             // in flight, from whatever scene the player was in
@@ -1378,6 +1390,110 @@ namespace Seamless
             return true;
         }
 
+        /// <summary>
+        /// A save load from the main menu that QuickStart will take on to a craft, the Tracking
+        /// Station or the VAB / SPH: the card stays up at the Space Center (the view is built under
+        /// it as usual) instead of dissolving into the zoom down, until QuickStart's next load,
+        /// which then goes on from the same card. Without that load within a minute, or once
+        /// QuickStart stops (Escape), the Space Center opens as usual.
+        /// </summary>
+        private bool QuickStartHolds()
+        {
+            if (kind != Kind.SaveLoad || qsHoldGaveUp) return false;
+            if (!QuickStartCompat.Continuing(out GameScenes next))
+            {
+                if (qsHold) Log.Info("QuickStart went no further: the Space Center opens");
+                qsHold = false;
+                qsHoldGaveUp = true;
+                return false;
+            }
+            if (kscWarmDoneAt >= 0 && t > kscWarmDoneAt + 60.0 * Speed())
+            {
+                Log.Warn("QuickStart's next load did not come within a minute: the Space Center opens");
+                qsHold = false;
+                qsHoldGaveUp = true;
+                return false;
+            }
+            if (!qsHold) Log.Info("QuickStart goes on to the " + next + ": the card stays up at the Space Center");
+            qsHold = true;
+            return true;
+        }
+
+        /// <summary>QuickStart's load from the Space Center, joined onto the card that is still up:
+        /// the Space Center arrival ends unseen and the load goes on from the same frozen card to
+        /// the usual arrival there.</summary>
+        private bool TryJoinQuickStart(GameScenes scene)
+        {
+            if (retStart >= 0 || overlay == null) return false;   // already zooming down: a normal load
+            S = Settings.Load();
+            CelestialBody home = FlightGlobals.GetHomeBody();
+            if (home == null) return false;
+            Kind k;
+            Guid id = Guid.Empty;
+            string where;
+            if (scene == GameScenes.FLIGHT)
+            {
+                if (!S.vesselSwitchTransition) return false;
+                ProtoVessel pv = null;
+                try
+                {
+                    Game g = FlightDriver.StartupBehaviour == FlightDriver.StartupBehaviours.RESUME_SAVED_CACHE && FlightDriver.FlightStateCache != null
+                             ? FlightDriver.FlightStateCache : HighLogic.CurrentGame;
+                    int idx = FlightDriver.FocusVesselAfterLoad;
+                    var list = g != null && g.flightState != null ? g.flightState.protoVessels : null;
+                    if (list != null && idx >= 0 && idx < list.Count) pv = list[idx];
+                }
+                catch { }
+                if (pv == null) return false;
+                k = Kind.VesselSwitch;
+                id = pv.vesselID;
+                where = pv.vesselName;
+            }
+            else if (scene == GameScenes.TRACKSTATION)
+            {
+                if (!S.trackingStationTransition) return false;
+                k = Kind.EditorToTracking;
+                where = "the Tracking Station";
+                PlanetariumCamera pc = PlanetariumCamera.fetch;
+                if (pc != null) AimTrackingOpening(pc, KscSite(home) - home.position, "the Space Center");
+            }
+            else if (scene == GameScenes.EDITOR)
+            {
+                if (!S.editorTransition) return false;
+                k = Kind.EditorSwitch;
+                where = "the " + EditorName(EditorDriver.editorFacility);
+            }
+            else return false;
+
+            // end the Space Center arrival without its reveal, keeping the card
+            Overlay card = overlay;
+            overlay = null;
+            string title = titleText, detail = detailText;
+            bool lower = lowerThird;
+            qsHold = false;
+            measuring = false;
+            uiHidden = false;   // the HUD stays hidden: no show-UI event between the two
+            ReleaseKsc();
+            Cleanup();
+
+            titleText = title;
+            detailText = detail;
+            lowerThird = lower;
+            framedBody = null;
+            switchVessel = null;
+            staticDepart = true;
+            carryValid = false;
+            if (id != Guid.Empty) targetId = id;
+            Log.Info("QuickStart loads " + where + ": going on from the save card");
+            carriedOverlay = card;
+            BeginCommon(new NullDriver(), () => Vector3d.zero, () => true, home, 10.0, false, scene, k);
+            HideCanvases();   // the clean-up gave the mods' canvases back: hidden again in the same frame
+            Freeze(false);   // the frame is already frozen under the card
+            cardAtFreeze = new OverlayFrame { Bars = 1f, LowerThird = lowerThird, TitleAlpha = 1f, DetailAlpha = 1f, Line = 1f };
+            overlay.Apply(LoadingOverlay(0));
+            return true;
+        }
+
         private static string gameLoadName;
         private static int gameLoadFrame = -100000;
 
@@ -1983,7 +2099,8 @@ namespace Seamless
             if (k != Kind.SaveLoad && k != Kind.Launch && k != Kind.EditorExit) FreezeTime();
             musicWasPlaying = MusicPlaying();
             musicLogged = false;
-            overlay = new Overlay(S, titleText, detailText, kind == Kind.VesselSwitch || kind == Kind.RevertToLaunch ? titleText : "", true);
+            overlay = carriedOverlay ?? new Overlay(S, titleText, detailText, kind == Kind.VesselSwitch || kind == Kind.RevertToLaunch ? titleText : "", true);
+            carriedOverlay = null;
             frozenZoom = 1f;
             frozenPlanetOnScreen = false;
             turn.Reset();
@@ -2605,6 +2722,7 @@ namespace Seamless
             WatchStockMask();
             ScenePreload.Poll(phase == Phase.Idle);
             HideModHuds();
+            HideCanvases();
             if (phase == Phase.Idle)
             {
                 if (double.IsNaN(kscLat) && HighLogic.LoadedScene == GameScenes.SPACECENTER) RememberKsc();
@@ -2626,8 +2744,37 @@ namespace Seamless
             try { if (sceneOrbits != null) sceneOrbits.Keep(); } catch { }
         }
 
+        private const float AudioFadeOutSeconds = 0.3f, AudioFadeInSeconds = 1f;
+        private float audioGain = 1f;   // 1 = the game's own volume, 0 = silent
+        private bool audioHeld;
+        /// <summary>A transition has the listener's volume (muted, or fading back in): the game's
+        /// VolumeNormalizer is kept from moving it.</summary>
+        internal static bool HoldingAudio => instance != null && instance.audioHeld;
+
+        /// <summary>
+        /// Setting muteAudio: no sound for the length of a transition. The old scene's sounds, the
+        /// music and whatever the new scene starts while it loads all go through the one listener,
+        /// whose volume is the game's master volume: it fades to zero when a transition starts and
+        /// back when it is done. The game's own volume control (VolumeNormalizer, which eases the
+        /// listener back towards the master volume every Update) is switched off meanwhile by
+        /// HarmonyHook; set in LateUpdate all the same, in case that patch is missing.
+        /// </summary>
+        private void HoldAudio()
+        {
+            bool mute = phase != Phase.Idle && S != null && S.muteAudio;
+            if (!mute && !audioHeld) return;
+            audioHeld = true;
+            // a long frame (the load itself) does not jump the fade
+            float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+            audioGain = Mathf.MoveTowards(audioGain, mute ? 0f : 1f, dt / (mute ? AudioFadeOutSeconds : AudioFadeInSeconds));
+            float volume = GameSettings.MASTER_VOLUME * audioGain;
+            if (AudioListener.volume != volume) AudioListener.volume = volume;
+            if (!mute && audioGain >= 1f) audioHeld = false;
+        }
+
         private void LateUpdate()
         {
+            HoldAudio();
             if (phase == Phase.ArriveKsc) { try { KscApply(false); } catch { } return; }
             if (phase != Phase.Depart && phase != Phase.Capture && phase != Phase.Arrive) return;
             try { ApplyCurrent(false); } catch { }
@@ -4227,6 +4374,7 @@ namespace Seamless
 
         private void BeginArriveKsc()
         {
+            qsHold = qsHoldGaveUp = false;
             FlightCamera fc = FlightCamera.fetch;
             Transform ct = fc != null ? fc.transform.parent : null;
             CelestialBody home = FlightGlobals.GetHomeBody();
@@ -4445,7 +4593,7 @@ namespace Seamless
             }
             // the planet shot itself needs no settling of its own (the terrain is off up there):
             // the card goes as soon as the Space Center view is built
-            if (kscWarmDoneAt >= 0 && kscSettledAt < 0)
+            if (kscWarmDoneAt >= 0 && kscSettledAt < 0 && !QuickStartHolds())
             {
                 kscSettledAt = t;
                 Milestone((t > kscWarmDoneAt + S.settleMaxSeconds * Speed() ? "scene still busy, going on" : "scene settled")
@@ -4912,6 +5060,42 @@ namespace Seamless
             }
             catch (Exception e) { Log.Warn("hide HUD: " + e.Message); }
             uiHidden = true;
+            canvasScanFrame = 0;
+        }
+
+        private readonly System.Collections.Generic.List<Canvas> hiddenCanvases = new System.Collections.Generic.List<Canvas>();
+        private int canvasScanFrame;
+
+        /// <summary>
+        /// Screen-space canvases outside the game's HUD (mods' windows and toolbars, the game's own
+        /// dialogs) follow neither HideUI nor, always, the onHideUI event, and a new scene brings
+        /// new ones: while a transition holds the HUD they are switched off as they turn up, and
+        /// switched on again when it ends. World-space canvases belong to the scene and stay.
+        /// </summary>
+        private void HideCanvases()
+        {
+            if (!uiHidden || phase == Phase.Idle || Time.frameCount < canvasScanFrame) return;
+            canvasScanFrame = Time.frameCount + 5;
+            try
+            {
+                foreach (Canvas c in UnityEngine.Object.FindObjectsOfType<Canvas>())
+                {
+                    if (c == null || !c.enabled || !c.isRootCanvas || c.renderMode == RenderMode.WorldSpace) continue;
+                    if (c.transform.root.name.StartsWith("Seamless", StringComparison.Ordinal)) continue;
+                    c.enabled = false;
+                    hiddenCanvases.Add(c);
+                }
+            }
+            catch (Exception e) { Log.Warn("hiding canvases: " + e.Message); }
+        }
+
+        private void RestoreCanvases()
+        {
+            foreach (Canvas c in hiddenCanvases)
+            {
+                try { if (c != null) c.enabled = true; } catch { }
+            }
+            hiddenCanvases.Clear();
         }
 
         // the craft whose recovery was just asked for (KSP saves and loads the Space Center next)
@@ -4994,6 +5178,7 @@ namespace Seamless
             RestoreOrbits();   // back to normal once the reveal is over
             InputLockManager.RemoveControlLock(LockId);
             Unpause();
+            RestoreCanvases();
             if (uiHidden)
             {
                 try

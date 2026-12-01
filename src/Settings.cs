@@ -69,6 +69,7 @@ namespace Seamless
         public float cardTargetSeconds = 5f;       // ... flights lengthened (never sped up) so the card shows about this long
         public float cardSkipSeconds = 1.5f;       // ... no card when the load is expected to be over this soon (0 = always a card)
         public float dynamicMaxSeconds = 30f;      // ... flights are lengthened to at most this long
+        public bool muteAudio = true;              // no sound from the start of a transition until it is done
         public bool keepShotAngle = true;          // a switch's zoom ends looking at the craft from the opening shot's side
         public float departTurnSeconds = 1f; // the opening turn towards the destination, in seconds (any trip length)
         public float departSeconds = 1.5f;      // shortest flight to the destination
@@ -167,6 +168,7 @@ namespace Seamless
                 Float(n, "cardTargetSeconds", ref s.cardTargetSeconds);
                 Float(n, "cardSkipSeconds", ref s.cardSkipSeconds);
                 Float(n, "dynamicMaxSeconds", ref s.dynamicMaxSeconds);
+                Bool(n, "muteAudio", ref s.muteAudio);
                 Bool(n, "keepShotAngle", ref s.keepShotAngle);
                 Float(n, "departTurnSeconds", ref s.departTurnSeconds);
                 Float(n, "departSeconds", ref s.departSeconds);

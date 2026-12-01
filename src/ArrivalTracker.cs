@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Seamless
@@ -30,21 +31,42 @@ namespace Seamless
                 visited.Add(vessel.mainBody.bodyName);
         }
 
+        // KSP loads every craft's vessel modules inside FlightState.Load, before it sets the game
+        // clock from the save, and does not catch what they throw: an exception here (in 1.2.3.0, a
+        // string.Split overload KSP 1.12's runtime does not have) left the game at date zero. The
+        // reading is in its own method so even a method that cannot be compiled is caught here.
         protected override void OnLoad(ConfigNode node)
         {
             visited.Clear();
+            seeded = false;
+            try { Read(node); }
+            catch (Exception e) { Log.Warn("arrival tracker not read for " + (vessel != null ? vessel.vesselName : "a vessel") + ": " + e.Message); }
+        }
+
+        private void Read(ConfigNode node)
+        {
             string v = node.GetValue("visited");
             if (!string.IsNullOrEmpty(v))
-                foreach (string s in v.Split(';'))
+                foreach (string s in v.Split(Semicolon))
                     if (s.Length > 0) visited.Add(s);
             string sd = node.GetValue("seeded");
             seeded = sd != null && bool.TryParse(sd, out bool r) && r;
         }
 
+        // Split(char[]): a single-char Split(';') binds to Split(char, StringSplitOptions) when
+        // compiled against a newer runtime (Retooled's), which KSP 1.12 does not have
+        private static readonly char[] Semicolon = { ';' };
+
         protected override void OnSave(ConfigNode node)
         {
-            node.SetValue("visited", string.Join(";", visited), true);
-            node.SetValue("seeded", seeded.ToString(), true);
+            try
+            {
+                node.SetValue("visited", string.Join(";", visited), true);
+                node.SetValue("seeded", seeded.ToString(), true);
+            }
+            catch (Exception e) { Log.Warn("arrival tracker not saved: " + e.Message); }
         }
+
+
     }
 }
