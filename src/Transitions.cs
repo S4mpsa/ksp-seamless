@@ -568,7 +568,7 @@ namespace Seamless
                 EditorFacility f = EditorDriver.editorFacility;
                 Vector3d camPos = (Vector3d)fc.transform.position;
                 if (!FacadePose(f, home, camPos, out FacadeShot fs)) return false;
-                titleText = FacilityName(fs.Fac, f == EditorFacility.SPH ? "Spaceplane Hangar" : "Vehicle Assembly Building");
+                titleText = FacilityName(fs.Fac, f == EditorFacility.SPH ? Loc.Stock("#autoLOC_6001661", "Spaceplane Hangar") : Loc.Stock("#autoLOC_6001660", "Vehicle Assembly Building"));
                 detailText = SafeDate();
                 noRise = true;
                 travelBody = home;
@@ -594,7 +594,7 @@ namespace Seamless
             // swung half way round the planet to unbuilt terrain
             AimTrackingOpening(pc, KscSite(home) - home.position, "the Space Center");
             Vector3d tsCam = TrackingStationOpening(pc, home, out Quaternion tsRot, out double tsTan);
-            titleText = "Tracking Station";
+            titleText = Loc.Stock("#autoLOC_148274", "Tracking Station");
             detailText = ArrivalText.BodyName(home) + "\n" + SafeDate();
             noRise = false;
             travelBody = home;
@@ -656,7 +656,7 @@ namespace Seamless
             CelestialBody home = FlightGlobals.GetHomeBody();
             string name = null;
             try { if (EditorLogic.fetch != null && EditorLogic.fetch.ship != null) name = EditorLogic.fetch.ship.shipName; } catch { }
-            if (string.IsNullOrEmpty(name)) name = "New vessel";
+            if (string.IsNullOrEmpty(name)) name = Loc.T("NewVessel");
             launchFacility = EditorDriver.editorFacility;
             titleText = name;
             detailText = SiteLabel(FlightDriver.LaunchSiteName) + "\n" + SafeDate();
@@ -1069,7 +1069,7 @@ namespace Seamless
             if (!S.enabled || !S.launchTransition) return false;
             CelestialBody home = FlightGlobals.GetHomeBody();
             string name = CraftName(FlightDriver.newShipToLoadPath);
-            if (string.IsNullOrEmpty(name)) name = "New vessel";
+            if (string.IsNullOrEmpty(name)) name = Loc.T("NewVessel");
             launchFacility = HighLogic.CurrentGame != null ? HighLogic.CurrentGame.editorFacility : EditorFacility.VAB;
             titleText = name;
             detailText = SiteLabel(FlightDriver.LaunchSiteName) + "\n" + SafeDate();
@@ -1090,9 +1090,9 @@ namespace Seamless
         {
             switch (g.Mode)
             {
-                case Game.Modes.CAREER: return "Career";
-                case Game.Modes.SCIENCE_SANDBOX: return "Science";
-                case Game.Modes.SANDBOX: return "Sandbox";
+                case Game.Modes.CAREER: return Loc.Stock("#autoLOC_190722", "Career");
+                case Game.Modes.SCIENCE_SANDBOX: return Loc.Stock("#autoLOC_190714", "Science");
+                case Game.Modes.SANDBOX: return Loc.Stock("#autoLOC_190706", "Sandbox");
                 default: return null;
             }
         }
@@ -1120,7 +1120,7 @@ namespace Seamless
             if (string.IsNullOrEmpty(name)) name = g.Title;
             if (string.IsNullOrEmpty(name)) name = "Kerbal Space Program";
             string date = SafeDate();
-            titleText = "Leaving " + name;
+            titleText = Loc.T("LeavingSave", name);
             detailText = mode + (string.IsNullOrEmpty(date) ? "" : "   \u00b7   " + date);
             framedBody = null;
             lowerThird = true;
@@ -1169,7 +1169,7 @@ namespace Seamless
         private static string EditorName(EditorFacility f)
         {
             bool sph = f == EditorFacility.SPH;
-            return FacilityName(Facility(sph ? "SpaceplaneHangar" : "VehicleAssemblyBuilding"), sph ? "Spaceplane Hangar" : "Vehicle Assembly Building");
+            return FacilityName(Facility(sph ? "SpaceplaneHangar" : "VehicleAssemblyBuilding"), sph ? Loc.Stock("#autoLOC_6001661", "Spaceplane Hangar") : Loc.Stock("#autoLOC_6001660", "Vehicle Assembly Building"));
         }
 
         /// <summary>VAB / SPH -> Tracking Station, or VAB <-> SPH (QuickGoTo and similar mods):
@@ -1183,7 +1183,7 @@ namespace Seamless
             if (home == null) return false;
             if (scene == GameScenes.TRACKSTATION)
             {
-                titleText = "Tracking Station";
+                titleText = Loc.Stock("#autoLOC_148274", "Tracking Station");
                 detailText = ArrivalText.BodyName(home) + "\n" + SafeDate();
                 PlanetariumCamera pc = PlanetariumCamera.fetch;
                 if (pc != null) AimTrackingOpening(pc, KscSite(home) - home.position, "the Space Center");
@@ -1191,7 +1191,7 @@ namespace Seamless
             else
             {
                 titleText = EditorName(EditorDriver.editorFacility);
-                detailText = "Kerbal Space Center\n" + SafeDate();
+                detailText = Loc.Stock("#autoLOC_6001642", "Kerbal Space Center") + "\n" + SafeDate();
             }
             framedBody = null;
             lowerThird = true;
@@ -1227,7 +1227,7 @@ namespace Seamless
             CelestialBody b = null;
             try { b = FlightGlobals.Bodies[pv.orbitSnapShot.ReferenceBodyIndex]; } catch { }
             targetId = pv.vesselID;
-            titleText = string.IsNullOrEmpty(pv.vesselName) ? "Vessel" : pv.vesselName;
+            titleText = string.IsNullOrEmpty(pv.vesselName) ? Loc.T("Vessel") : pv.vesselName;
             detailText = ProtoSituation(pv, b) + "\n" + SafeDate();
             switchVessel = null;
             framedBody = null;
@@ -1244,14 +1244,14 @@ namespace Seamless
             string n = b != null ? ArrivalText.BodyName(b) : "";
             switch (pv.situation)
             {
-                case Vessel.Situations.LANDED: return "Landed at " + n;
-                case Vessel.Situations.SPLASHED: return "Splashed down at " + n;
-                case Vessel.Situations.PRELAUNCH: return "Ready to launch at " + n;
-                case Vessel.Situations.FLYING: return "Flying over " + n;
-                case Vessel.Situations.SUB_ORBITAL: return "Sub-orbital at " + n;
-                case Vessel.Situations.ORBITING: return "Orbiting " + n;
-                case Vessel.Situations.ESCAPING: return "Escaping " + n;
-                case Vessel.Situations.DOCKED: return "Docked at " + n;
+                case Vessel.Situations.LANDED: return Loc.T("LandedAt", n);
+                case Vessel.Situations.SPLASHED: return Loc.T("SplashedAt", n);
+                case Vessel.Situations.PRELAUNCH: return Loc.T("ReadyAt", n);
+                case Vessel.Situations.FLYING: return Loc.T("FlyingOver", n);
+                case Vessel.Situations.SUB_ORBITAL: return Loc.T("SubOrbitalAt", n);
+                case Vessel.Situations.ORBITING: return Loc.T("OrbitingBody", n);
+                case Vessel.Situations.ESCAPING: return Loc.T("EscapingBody", n);
+                case Vessel.Situations.DOCKED: return Loc.T("DockedAt", n);
                 default: return n;
             }
         }
@@ -1286,7 +1286,7 @@ namespace Seamless
             switchVessel = null;
             switchVesselSize = Shots.VesselSize(v);
             titleText = string.IsNullOrEmpty(pv.vesselName) ? v.vesselName : pv.vesselName;
-            detailText = "Reverting to launch\n" + (pv.situation == Vessel.Situations.PRELAUNCH ? SiteLabel(FlightDriver.LaunchSiteName) : ProtoSituation(pv, b)) + "\n" + SafeDate();
+            detailText = Loc.T("RevertingToLaunch") + "\n" + (pv.situation == Vessel.Situations.PRELAUNCH ? SiteLabel(FlightDriver.LaunchSiteName) : ProtoSituation(pv, b)) + "\n" + SafeDate();
             framedBody = null;
             lowerThird = true;
             travelBody = b;
@@ -1333,7 +1333,7 @@ namespace Seamless
             double sx = 2.0 * S.planetScreenX - 1.0;
             Carry(home, false, shot.Offset, shot.Rot, Vector3.forward, shot.TanV);
             titleText = scene == GameScenes.EDITOR ? EditorName(EditorDriver.editorFacility) : ArrivalText.BodyName(home);
-            detailText = (scene == GameScenes.EDITOR ? ArrivalText.BodyName(home) : "Kerbal Space Center") + "\n" + SafeDate();
+            detailText = (scene == GameScenes.EDITOR ? ArrivalText.BodyName(home) : Loc.Stock("#autoLOC_6001642", "Kerbal Space Center")) + "\n" + SafeDate();
             framedBody = home;
             lowerThird = false;
             switchVessel = null;
@@ -1517,9 +1517,9 @@ namespace Seamless
             string mode = ModeName(g);
             if (mode == null) return false;   // missions, scenarios, tutorials
             string file = gameLoadName ?? "";
-            string what = file.Equals("quicksave", StringComparison.OrdinalIgnoreCase) ? "Quickload"
-                        : file.Equals("persistent", StringComparison.OrdinalIgnoreCase) || file.Length == 0 ? "Loading the save"
-                        : "Loading " + file;
+            string what = file.Equals("quicksave", StringComparison.OrdinalIgnoreCase) ? Loc.T("Quickload")
+                        : file.Equals("persistent", StringComparison.OrdinalIgnoreCase) || file.Length == 0 ? Loc.T("LoadingTheSave")
+                        : Loc.T("LoadingFile", file);
             string name = HighLogic.SaveFolder;
             if (string.IsNullOrEmpty(name)) name = g.Title;
             if (string.IsNullOrEmpty(name)) name = "Kerbal Space Program";
@@ -1546,7 +1546,7 @@ namespace Seamless
                 CelestialBody b = null;
                 try { b = FlightGlobals.Bodies[pv.orbitSnapShot.ReferenceBodyIndex]; } catch { }
                 targetId = pv.vesselID;
-                lines.Add((string.IsNullOrEmpty(pv.vesselName) ? "Vessel" : pv.vesselName) + "   \u00b7   " + ProtoSituation(pv, b));
+                lines.Add((string.IsNullOrEmpty(pv.vesselName) ? Loc.T("Vessel") : pv.vesselName) + "   \u00b7   " + ProtoSituation(pv, b));
                 k = Kind.VesselSwitch;
             }
             else lines.AddRange(CardFacts.Save(g));
@@ -1657,7 +1657,7 @@ namespace Seamless
             CelestialBody home = null;
             try { home = FlightGlobals.GetHomeBody(); } catch { }
             if (home == null) return false;
-            titleText = "Kerbal Space Center";
+            titleText = Loc.Stock("#autoLOC_6001642", "Kerbal Space Center");
             detailText = ArrivalText.BodyName(home) + "\n" + SafeDate();
             framedBody = null;
             lowerThird = true;
@@ -1682,7 +1682,7 @@ namespace Seamless
             EditorFacility f = EditorDriver.editorFacility;
             bool sph = f == EditorFacility.SPH;
             bool revert = Time.frameCount - revertFrame < 10;
-            string fallback = sph ? "Spaceplane Hangar" : "Vehicle Assembly Building";
+            string fallback = sph ? Loc.Stock("#autoLOC_6001661", "Spaceplane Hangar") : Loc.Stock("#autoLOC_6001660", "Vehicle Assembly Building");
             framedBody = null;
             lowerThird = true;
             switchVessel = null;
@@ -1692,7 +1692,7 @@ namespace Seamless
             FacadeShot fs = new FacadeShot();
             bool near = NearKsc(v, home, KscSite(home), out double km) && FacadePose(f, home, camPos, out fs);
             titleText = near ? FacilityName(fs.Fac, fallback) : fallback;
-            detailText = (revert ? "Reverting " + v.vesselName + "\n" : "") + SafeDate();
+            detailText = (revert ? Loc.T("Reverting", v.vesselName) + "\n" : "") + SafeDate();
             if (near)
             {
                 Vector3d mid = fs.Mid, look = fs.Look, end = fs.End;
@@ -1790,8 +1790,8 @@ namespace Seamless
 
         private static string SiteLabel(string site)
         {
-            if (string.IsNullOrEmpty(site) || site == "LaunchPad") return "Launch Pad";
-            if (site == "Runway") return "Runway";
+            if (string.IsNullOrEmpty(site) || site == "LaunchPad") return Loc.T("LaunchPad");
+            if (site == "Runway") return Loc.Stock("#autoLOC_6001662", "Runway");
             return site;
         }
 
@@ -2206,7 +2206,7 @@ namespace Seamless
         {
             CelestialBody body = FlightGlobals.GetHomeBody();
             titleText = ArrivalText.BodyName(body);
-            detailText = place + "\n" + SafeDate();
+            detailText = (scene == GameScenes.SPACECENTER ? Loc.Stock("#autoLOC_6001642", "Kerbal Space Center") : Loc.Stock("#autoLOC_148274", "Tracking Station")) + "\n" + SafeDate();
             framedBody = body;
             lowerThird = false;
 
@@ -2221,8 +2221,8 @@ namespace Seamless
                 Vector3d site = KscSite(body);
                 Shots.Aerial(S, site, body, 0.0, out Vector3d aOff, out Quaternion aRot, out Vector3 aRay, out double aTan);
                 Carry(body, true, aOff, aRot, aRay, aTan);
-                titleText = "Kerbal Space Center";
-                detailText = (recovery ? "Recovering " + v.vesselName + "\n" : "") + ArrivalText.BodyName(body) + "\n" + SafeDate();
+                titleText = Loc.Stock("#autoLOC_6001642", "Kerbal Space Center");
+                detailText = (recovery ? Loc.T("Recovering", v.vesselName) + "\n" : "") + ArrivalText.BodyName(body) + "\n" + SafeDate();
                 framedBody = null;
                 lowerThird = true;
                 departTarget = anchor =>
@@ -2239,7 +2239,7 @@ namespace Seamless
                 BeginFromFlight(v, fc, scene, Kind.SpaceCenter);
                 return;
             }
-            if (recovery) detailText = "Recovering " + v.vesselName + "\n" + detailText;
+            if (recovery) detailText = Loc.T("Recovering", v.vesselName) + "\n" + detailText;
             if (scene == GameScenes.SPACECENTER)
             {
                 // the shot the Space Center scene opens on (carried across the load), with the
@@ -2681,8 +2681,8 @@ namespace Seamless
                 if (v.orbit != null && (v.situation == Vessel.Situations.ORBITING || v.situation == Vessel.Situations.SUB_ORBITAL
                                         || v.situation == Vessel.Situations.ESCAPING))
                 {
-                    string pe = "Pe " + ArrivalText.Dist(v.orbit.PeA);
-                    lines.Add(v.orbit.eccentricity < 1.0 ? "Ap " + ArrivalText.Dist(v.orbit.ApA) + "   \u00b7   " + pe : pe);
+                    string pe = Loc.T("Pe", ArrivalText.Dist(v.orbit.PeA));
+                    lines.Add(v.orbit.eccentricity < 1.0 ? Loc.T("Ap", ArrivalText.Dist(v.orbit.ApA)) + "   \u00b7   " + pe : pe);
                 }
             }
             catch { }
@@ -2690,7 +2690,7 @@ namespace Seamless
             if (next != null) lines.Add(next);
             int crew = 0;
             try { crew = v.loaded ? v.GetCrewCount() : (v.protoVessel != null ? v.protoVessel.GetVesselCrew().Count : 0); } catch { }
-            if (crew > 0) lines.Add(crew + (crew == 1 ? " Kerbal aboard" : " Kerbals aboard"));
+            if (crew > 0) lines.Add(Loc.Count("KerbalsAboard", crew));
             string mt = ArrivalText.MissionTime(v.missionTime);
             if (mt != null) lines.Add(mt);
             return string.Join("\n", lines.ToArray());

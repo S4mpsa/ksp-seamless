@@ -47,7 +47,7 @@ namespace Seamless
         {
             var lines = new List<string> { OrbitClass(v.orbit, b) };
             if (s.showApPe)
-                lines.Add("Ap " + Dist(v.orbit.ApA) + "   ·   Pe " + Dist(v.orbit.PeA));
+                lines.Add(Loc.T("Ap", Dist(v.orbit.ApA)) + "   ·   " + Loc.T("Pe", Dist(v.orbit.PeA)));
             if (s.showMissionTime)
             {
                 string mt = MissionTime(v.missionTime);
@@ -60,21 +60,21 @@ namespace Seamless
         public static string OrbitClass(Orbit o, CelestialBody b)
         {
             // the body name is the title right above, so no "Low Duna Orbit"
-            if (o == null) return "Orbit";
+            if (o == null) return Loc.T("Orbit");
             if (b.rotates && b.rotationPeriod > 0 && o.eccentricity < 0.05
                 && Math.Abs(o.period - b.rotationPeriod) / b.rotationPeriod < 0.02)
-                return "Synchronous Orbit";
+                return Loc.T("SynchronousOrbit");
             double thr = b.scienceValues != null ? b.scienceValues.spaceAltitudeThreshold : 250000.0;
-            if (o.ApA < thr) return "Low Orbit";
-            if (o.PeA > thr) return "High Orbit";
-            return "Elliptical Orbit";
+            if (o.ApA < thr) return Loc.T("LowOrbit");
+            if (o.PeA > thr) return Loc.T("HighOrbit");
+            return Loc.T("EllipticalOrbit");
         }
 
         public static string Dist(double m)
         {
             double km = m / 1000.0;
-            if (Math.Abs(km) < 1000000.0) return km.ToString("N0", Inv) + " km";
-            return (km / 1000000.0).ToString("N2", Inv) + " Gm";
+            if (Math.Abs(km) < 1000000.0) return Loc.T("Km", km.ToString("N0", Inv));
+            return Loc.T("Gm", (km / 1000000.0).ToString("N2", Inv));
         }
 
         public static string MissionTime(double seconds)
@@ -83,11 +83,11 @@ namespace Seamless
             double daySec = 21600.0;
             try { daySec = KSPUtil.dateTimeFormatter.Day; } catch { }
             long days = (long)Math.Floor(seconds / daySec);
-            if (days >= 1) return days.ToString("N0", Inv) + (days == 1 ? " day" : " days") + " into the mission";
+            if (days >= 1) return Loc.Count("MissionDays", days);
             long hours = (long)Math.Floor(seconds / 3600.0);
-            if (hours >= 1) return hours + (hours == 1 ? " hour" : " hours") + " into the mission";
+            if (hours >= 1) return Loc.Count("MissionHours", hours);
             long minutes = Math.Max(1, (long)Math.Floor(seconds / 60.0));
-            return minutes + (minutes == 1 ? " minute" : " minutes") + " into the mission";
+            return Loc.Count("MissionMinutes", minutes);
         }
     }
 }

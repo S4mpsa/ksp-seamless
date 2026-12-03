@@ -29,9 +29,9 @@ namespace Seamless
                         else if (m.moduleName == "Reputation") rep = Value(m, "rep");
                     }
                 var parts = new List<string>();
-                if (g.Mode == Game.Modes.CAREER && !double.IsNaN(funds)) parts.Add(funds.ToString("N0", Inv) + " funds");
-                if (g.Mode != Game.Modes.SANDBOX && !double.IsNaN(sci)) parts.Add(sci.ToString("N0", Inv) + " science");
-                if (g.Mode == Game.Modes.CAREER && !double.IsNaN(rep)) parts.Add(rep.ToString("N0", Inv) + " reputation");
+                if (g.Mode == Game.Modes.CAREER && !double.IsNaN(funds)) parts.Add(Loc.T("Funds", funds.ToString("N0", Inv)));
+                if (g.Mode != Game.Modes.SANDBOX && !double.IsNaN(sci)) parts.Add(Loc.T("Science", sci.ToString("N0", Inv)));
+                if (g.Mode == Game.Modes.CAREER && !double.IsNaN(rep)) parts.Add(Loc.T("Reputation", rep.ToString("N0", Inv)));
                 if (parts.Count > 0) lines.Add(string.Join("   ·   ", parts.ToArray()));
             }
             catch { }
@@ -41,7 +41,7 @@ namespace Seamless
                 if (g.flightState != null && g.flightState.protoVessels != null)
                     foreach (ProtoVessel pv in g.flightState.protoVessels)
                         if (pv != null && IsFlight(pv.vesselType.ToString())) flights++;
-                if (flights > 0) lines.Add(flights.ToString("N0", Inv) + (flights == 1 ? " flight in progress" : " flights in progress"));
+                if (flights > 0) lines.Add(Loc.Count("FlightsInProgress", flights));
             }
             catch { }
             return lines;
@@ -92,7 +92,7 @@ namespace Seamless
                 if (v.loaded && v.patchedConicSolver != null && v.patchedConicSolver.maneuverNodes != null)
                 {
                     foreach (ManeuverNode n in v.patchedConicSolver.maneuverNodes)
-                        if (n != null) Offer(n.UT, "the next maneuver");
+                        if (n != null) Offer(n.UT, Loc.T("NextManeuver"));
                 }
                 else
                 {
@@ -100,7 +100,7 @@ namespace Seamless
                     if ((fp == null || !fp.HasNode("MANEUVER")) && v.protoVessel != null) fp = v.protoVessel.flightPlan;
                     if (fp != null)
                         foreach (ConfigNode n in fp.GetNodes("MANEUVER"))
-                            if (double.TryParse(n.GetValue("UT"), NumberStyles.Float, Inv, out double ut)) Offer(ut, "the next maneuver");
+                            if (double.TryParse(n.GetValue("UT"), NumberStyles.Float, Inv, out double ut)) Offer(ut, Loc.T("NextManeuver"));
                 }
             }
             catch { }
@@ -123,13 +123,13 @@ namespace Seamless
                                 || o.nextPatch.referenceBody == null || o.referenceBody == null) break;
                             if (o.patchEndTransition == Orbit.PatchTransitionType.ENCOUNTER)
                             {
-                                Offer(o.EndUT, ArrivalText.BodyName(o.nextPatch.referenceBody) + " arrival");
+                                Offer(o.EndUT, Loc.T("BodyArrival", ArrivalText.BodyName(o.nextPatch.referenceBody)));
                                 found = true;
                             }
                             else if (o.patchEndTransition == Orbit.PatchTransitionType.ESCAPE)
                             {
                                 // past an escape, an encounter further on is the bigger event
-                                if (i == 0) Offer(o.EndUT, "leaving " + ArrivalText.BodyName(o.referenceBody));
+                                if (i == 0) Offer(o.EndUT, Loc.T("LeavingBody", ArrivalText.BodyName(o.referenceBody)));
                             }
                             else break;
                             o = o.nextPatch;
@@ -142,7 +142,7 @@ namespace Seamless
                     {
                         double ta = o.TrueAnomalyAtRadius(o.referenceBody.sphereOfInfluence);
                         double ut = o.GetUTforTrueAnomaly(ta, o.period > 0 && !double.IsInfinity(o.period) ? o.period : 0.0);
-                        if (!double.IsNaN(ut) && !double.IsInfinity(ut)) Offer(ut, "leaving " + ArrivalText.BodyName(o.referenceBody));
+                        if (!double.IsNaN(ut) && !double.IsInfinity(ut)) Offer(ut, Loc.T("LeavingBody", ArrivalText.BodyName(o.referenceBody)));
                     }
                 }
                 catch { }
@@ -153,11 +153,11 @@ namespace Seamless
                 if (ac != null && ac.alarms != null)
                     foreach (AlarmTypeBase a in ac.alarms.Values)
                         if (a != null && a.vesselId != 0 && a.vesselId == v.persistentId)
-                            Offer(a.ut, string.IsNullOrEmpty(a.title) ? "an alarm" : "the \"" + a.title + "\" alarm");
+                            Offer(a.ut, string.IsNullOrEmpty(a.title) ? Loc.T("AnAlarm") : Loc.T("NamedAlarm", a.title));
             }
             catch { }
             if (what == null) return null;
-            return Duration(best - now) + " to " + what;
+            return Loc.T("TimeTo", Duration(best - now), what);
         }
 
         /// <summary>"2 days 3 hours", "4 hours 12 minutes", "12 minutes", "45 seconds" (KSP's day).</summary>
@@ -165,14 +165,14 @@ namespace Seamless
         {
             double daySec = 21600.0;
             try { daySec = KSPUtil.dateTimeFormatter.Day; } catch { }
-            if (s < 60.0) { int sec = Math.Max(1, (int)Math.Round(s)); return sec + (sec == 1 ? " second" : " seconds"); }
+            if (s < 60.0) { int sec = Math.Max(1, (int)Math.Round(s)); return Loc.Count("Seconds", sec); }
             long d = (long)Math.Floor(s / daySec);
             s -= d * daySec;
             long h = (long)Math.Floor(s / 3600.0);
             long m = (long)Math.Floor((s - h * 3600.0) / 60.0);
-            if (d > 0) return Unit(d, "day") + (h > 0 && d < 100 ? " " + Unit(h, "hour") : "");
-            if (h > 0) return Unit(h, "hour") + (m > 0 ? " " + Unit(m, "minute") : "");
-            return Unit(m, "minute");
+            if (d > 0) return Loc.Count("Days", d) + (h > 0 && d < 100 ? " " + Loc.Count("Hours", h) : "");
+            if (h > 0) return Loc.Count("Hours", h) + (m > 0 ? " " + Loc.Count("Minutes", m) : "");
+            return Loc.Count("Minutes", m);
         }
 
         /// <summary>A planet's day in hours ("6 hours", "18.3 hours", "640 hours"): "1 day 3 hours"
@@ -183,10 +183,8 @@ namespace Seamless
             if (h < 1.0) return Duration(s);
             double r = h < 100.0 ? Math.Round(h, 1) : Math.Round(h);
             string txt = r.ToString(r == Math.Floor(r) ? "N0" : "N1", Inv);
-            return txt + (txt == "1" ? " hour" : " hours");
+            return Loc.T("Hours", txt, Loc.PluralNumber(r));
         }
-
-        private static string Unit(long n, string u) { return n.ToString("N0", Inv) + " " + u + (n == 1 ? "" : "s"); }
 
         // ------------------------------------------------------------------ planet
 
@@ -197,23 +195,22 @@ namespace Seamless
             if (b == null) return lines;
             try
             {
-                lines.Add("Radius " + ArrivalText.Dist(b.Radius) + "   ·   Gravity " + b.GeeASL.ToString("0.00", Inv) + " g");
+                lines.Add(Loc.T("Radius", ArrivalText.Dist(b.Radius)) + "   ·   " + Loc.T("Gravity", b.GeeASL.ToString("0.00", Inv)));
                 if (b.atmosphere)
                 {
                     double atm = b.atmospherePressureSeaLevel / 101.325;
                     string p = atm >= 10 ? atm.ToString("N0", Inv) : atm >= 0.1 ? atm.ToString("0.0#", Inv) : atm.ToString("0.###", Inv);
-                    lines.Add("Atmosphere " + p + " atm, " + ArrivalText.Dist(b.atmosphereDepth) + " high"
-                              + (b.atmosphereContainsOxygen ? ", oxygen" : ""));
+                    lines.Add(Loc.T(b.atmosphereContainsOxygen ? "AtmosphereOxygen" : "Atmosphere", p, ArrivalText.Dist(b.atmosphereDepth)));
                 }
-                else if (!b.isStar) lines.Add("No atmosphere");
+                else if (!b.isStar) lines.Add(Loc.T("NoAtmosphere"));
                 var last = new List<string>();
                 if (!b.isStar)
                 {
-                    if (b.tidallyLocked) last.Add("Tidally locked");
-                    else if (b.rotates && b.solarDayLength > 0 && !double.IsInfinity(b.solarDayLength)) last.Add("Day " + DayHours(b.solarDayLength));
+                    if (b.tidallyLocked) last.Add(Loc.T("TidallyLocked"));
+                    else if (b.rotates && b.solarDayLength > 0 && !double.IsInfinity(b.solarDayLength)) last.Add(Loc.T("DayLength", DayHours(b.solarDayLength)));
                 }
                 int n = b.orbitingBodies != null ? b.orbitingBodies.Count : 0;
-                if (n > 0) last.Add(n + (b.isStar ? (n == 1 ? " planet" : " planets") : (n == 1 ? " moon" : " moons")));
+                if (n > 0) last.Add(Loc.Count(b.isStar ? "Planets" : "Moons", n));
                 if (last.Count > 0) lines.Add(string.Join("   ·   ", last.ToArray()));
             }
             catch { }
